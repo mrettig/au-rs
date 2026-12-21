@@ -78,6 +78,11 @@ bytes beyond the accepted count for the next refill.
 
 ## Choose the enum representation
 
+For internally tagged records, configure the tag **on the decoder** and omit
+`#[serde(tag)]` on the enum. This lets AU decode fields directly, avoiding
+Serde's temporary payload allocations and preserving [native timestamps](#timestamps).
+Pass the name of the field that identifies the variant to `with_enum_tag`.
+
 **By default**, Serde expects an externally tagged payload such as
 `{"Note":{"text":"hello"}}`. Serde's internal, adjacent and untagged derives
 follow their own rules and may buffer payloads.

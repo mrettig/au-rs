@@ -107,6 +107,16 @@ impl<'de> Value<'de> {
     }
 }
 
+/// Incrementally decodes AU records while retaining dictionary state across refills.
+///
+/// # Internally tagged enums (`serde` feature)
+///
+/// For records like `{"kind":"Note","text":"hello"}`, chain
+/// `.with_enum_tag("kind")` after `StreamDecoder::new(max_pending)?` and
+/// derive `Deserialize` **without `#[serde(tag = "kind")]`**. AU reads the
+/// variant fields directly, avoiding Serde's temporary payload buffer and
+/// preserving native `au::Timestamp` markers.
+#[cfg_attr(feature = "serde", doc = "See [`Self::with_enum_tag`] for an example.")]
 pub struct StreamDecoder {
     #[cfg(feature = "serde")]
     enum_tag: Option<&'static str>,
@@ -163,6 +173,10 @@ impl RefillBuffer<'_> {
 impl StreamDecoder {
     /// `max_pending` limits input bytes, not dictionary or decoded-value memory.
     /// It must be positive. Refill chunk sizes are chosen separately by callers.
+    ///
+    /// Ordinary derived enums default to external tagging. For internally
+    /// tagged records, specify the field that identifies the variant.
+    #[cfg_attr(feature = "serde", doc = "See [`Self::with_enum_tag`].")]
     pub fn new(max_pending: usize) -> Result<Self, ParseError> {
         if max_pending == 0 {
             return Err(invalid_limit());
@@ -384,6 +398,22 @@ impl StreamDecoder {
     /// of the default `{"Note":{"text":"hello"}}`. Derive `Deserialize` without
     /// `#[serde(tag)]`. Use struct variants or newtypes wrapping structs.
     /// Strings still name unit variants.
+    ///
+    /// ```
+    /// use au::streaming::StreamDecoder;
+    /// #[derive(serde::Deserialize)]
+    /// enum Event {
+    ///     Note { text: String },
+    /// }
+    /// let mut decoder = StreamDecoder::new(1 << 20)?.with_enum_tag("kind");
+    /// // In the read loop, after supplying input:
+    /// let step = decoder.next_deserialized::<Event>()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// This replaces external tagging for object-form enums, with no fallback.
+    /// Unlike `#[serde(tag = "kind")]`, direct decoding avoids allocating a
+    /// temporary Serde payload buffer and preserves native [`crate::Timestamp`] markers.
     ///
     /// Choose one field name per decoder for owned and scoped reads, including
     /// nested enums. AU looks for exactly one string field with that name in

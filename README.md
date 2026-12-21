@@ -81,9 +81,14 @@ with its native marker rather than as an ordinary integer.
 
 For typed decoding, start with the [Serde guide and complete example](SERDE.md).
 Enable `serde` on `au` (also `tokio` for async input). Use `next_deserialized`
-to keep owned values or `next_scoped` to inspect borrowed fields. If objects
-identify their variant with a field like `"kind":"Note"`, use
-`with_enum_tag("kind")` with an ordinary derived enum, without `#[serde(tag)]`.
+to keep owned values or `next_scoped` to inspect borrowed fields.
+
+**Internally tagged enums:** For `{"kind":"Note","text":"hello"}`, use
+`StreamDecoder::new(max_pending)?.with_enum_tag("kind")` and derive `Deserialize`
+without `#[serde(tag = "kind")]`. This avoids Serde's temporary payload buffer
+and preserves native timestamps. The [tagging choice](SERDE.md#choose-the-enum-representation)
+also applies to nested enums. Ordinary derives default to external tagging.
+
 Use `au::Timestamp` in directly decoded fields to require the native marker,
 or `u64` to accept both timestamps and integers. [Serde buffering](SERDE.md#timestamps)
 discards the marker.
