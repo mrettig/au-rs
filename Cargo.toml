@@ -3,8 +3,14 @@ name = "au"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+serde = ["dep:serde"]
+tokio = ["dep:tokio"]
+
 [dependencies]
 arcstr = "1.2.0"
+serde = { version = "1", optional = true }
+tokio = { version = "1", default-features = false, optional = true }
 # default features off to drop the getrandom-backed `runtime-rng`; the internal
 # frequency cache does not need HashDoS-resistant seeding.
 schnellru = { version = "0.2.4", default-features = false }
@@ -12,11 +18,17 @@ schnellru = { version = "0.2.4", default-features = false }
 [dev-dependencies]
 criterion = "0.8.2"
 proptest = "1.11.0"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
+tokio = { version = "1", default-features = false, features = ["rt", "io-util"] }
 
 [[bench]]
 name = "au_bench"
 harness = false
+
+[profile.release-lto]
+inherits = "release"
+lto = "thin"
 
 [lints.rust]
 unsafe_code = "forbid"

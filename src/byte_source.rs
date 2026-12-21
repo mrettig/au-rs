@@ -3,25 +3,44 @@ use crate::error::ParseError;
 pub struct BufferByteSource<'a> {
     buf: &'a [u8],
     pos: usize,
+    offset: usize,
 }
 
 impl<'a> BufferByteSource<'a> {
     #[inline]
     #[must_use]
     pub const fn new(buf: &'a [u8]) -> Self {
-        BufferByteSource { buf, pos: 0 }
+        Self::with_offset(buf, 0)
     }
 
-    #[inline]
+    /// Borrow a slice whose first byte is at `offset` in the logical stream.
+    /// All reported positions (including callbacks) use that coordinate system.
+    /// The caller must ensure `offset + buf.len()` fits in `usize`.
     #[must_use]
-    pub const fn pos(&self) -> usize {
+    pub const fn with_offset(buf: &'a [u8], offset: usize) -> Self {
+        Self {
+            buf,
+            pos: 0,
+            offset,
+        }
+    }
+
+    /// Bytes consumed within this slice, independent of its logical offset.
+    #[must_use]
+    pub const fn consumed(&self) -> usize {
         self.pos
     }
 
     #[inline]
     #[must_use]
+    pub const fn pos(&self) -> usize {
+        self.offset + self.pos
+    }
+
+    #[inline]
+    #[must_use]
     pub const fn end_pos(&self) -> usize {
-        self.buf.len()
+        self.offset + self.buf.len()
     }
 
     /// Return the next byte without consuming it, or `None` at end of input.
@@ -53,12 +72,9 @@ impl<'a> BufferByteSource<'a> {
     pub fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], ParseError> {
         // `self.pos <= self.buf.len()` always holds, so this slice never panics.
         let remaining = &self.buf[self.pos..];
-        let slice = remaining.get(..len).ok_or_else(|| {
-            ParseError::new(format!(
-                "read_bytes: not enough data, need {} more bytes",
-                len - remaining.len()
-            ))
-        })?;
+        let slice = remaining
+            .get(..len)
+            .ok_or_else(|| short_read(len, remaining))?;
         self.pos += len;
         Ok(slice)
     }
@@ -66,9 +82,22 @@ impl<'a> BufferByteSource<'a> {
     #[inline]
     pub fn skip(&mut self, len: usize) -> Result<(), ParseError> {
         if len > self.buf.len() - self.pos {
-            return Err(ParseError::new("skip: not enough data"));
+            return Err(short_skip());
         }
         self.pos += len;
         Ok(())
     }
+}
+
+#[cold]
+fn short_read(len: usize, remaining: &[u8]) -> ParseError {
+    ParseError::incomplete(format!(
+        "read_bytes: not enough data, need {} more bytes",
+        len - remaining.len()
+    ))
+}
+
+#[cold]
+fn short_skip() -> ParseError {
+    ParseError::incomplete("skip: not enough data")
 }

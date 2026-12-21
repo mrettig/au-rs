@@ -10,6 +10,7 @@ use au::byte_source::BufferByteSource;
 use au::decoder::parse_stream;
 use au::dictionary::Dictionary;
 use au::encoder::AuEncoder;
+use au::error::ParseError;
 use au::handler::ValueHandler;
 use au::writer::AuWriter;
 use serde_json::Value as JsonValue;
@@ -163,10 +164,11 @@ impl ValueHandler for JsonOutputHandler {
         self.push_value(JsonValue::String(Self::format_timestamp(nanos)));
     }
 
-    fn on_dict_ref(&mut self, _pos: usize, _dict_idx: usize) {
+    fn on_dict_ref(&mut self, _pos: usize, _dict_idx: usize) -> Result<(), ParseError> {
         // Dict refs are resolved by the DictValueHandler wrapper before reaching here
         // If we get here directly, it means no dictionary context is available
         self.push_value(JsonValue::String(format!("<dictref:{_dict_idx}>")));
+        Ok(())
     }
 
     fn on_string_start(&mut self, _sov: usize, _length: usize) {}
@@ -232,8 +234,8 @@ impl ValueHandler for StringCollectingJsonHandler {
     fn on_time(&mut self, pos: usize, nanos: u64) {
         self.inner.on_time(pos, nanos);
     }
-    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) {
-        self.inner.on_dict_ref(pos, dict_idx);
+    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) -> Result<(), ParseError> {
+        self.inner.on_dict_ref(pos, dict_idx)
     }
 
     fn on_string_start(&mut self, _sov: usize, _length: usize) {
@@ -387,8 +389,8 @@ impl ValueHandler for MultiValueJsonHandler {
         self.check_and_collect();
         self.inner.on_time(pos, nanos);
     }
-    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) {
-        self.inner.on_dict_ref(pos, dict_idx);
+    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) -> Result<(), ParseError> {
+        self.inner.on_dict_ref(pos, dict_idx)
     }
     fn on_string_start(&mut self, sov: usize, length: usize) {
         self.inner.on_string_start(sov, length);

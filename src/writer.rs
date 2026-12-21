@@ -138,6 +138,7 @@ impl<'a> AuWriter<'a> {
     }
 
     #[inline]
+    /// Writes a native timestamp from a nanosecond count (see [`crate::Timestamp::as_nanos`]).
     pub fn nanos(&mut self, n: u64) -> &mut Self {
         self.msg_buf.put(Marker::Timestamp as u8);
         self.msg_buf.write_bytes(&n.to_le_bytes());

@@ -16,6 +16,7 @@ use au::byte_source::BufferByteSource;
 use au::decoder::parse_stream;
 use au::dictionary::Dictionary;
 use au::encoder::AuEncoder;
+use au::error::ParseError;
 use au::handler::ValueHandler;
 use au::record_handler::AuRecordHandler;
 use au::writer::AuWriter;
@@ -117,6 +118,20 @@ fn encode_records(values: &[AuValue]) -> Vec<u8> {
     out
 }
 
+fn largest_record(bytes: &[u8]) -> usize {
+    struct Probe;
+    impl au::handler::RecordHandler for Probe {}
+
+    let mut source = BufferByteSource::new(bytes);
+    let mut largest = 0;
+    while source.consumed() < bytes.len() {
+        let start = source.consumed();
+        au::decoder::parse_record(&mut source, &mut Probe).unwrap();
+        largest = largest.max(source.consumed() - start);
+    }
+    largest
+}
+
 /// Decode a stream that is expected to contain exactly one record.
 fn decode_one(bytes: &[u8]) -> Option<JsonValue> {
     let mut source = BufferByteSource::new(bytes);
@@ -192,8 +207,8 @@ impl ValueHandler for RecordCollector {
         self.collect();
         self.inner.on_time(pos, nanos);
     }
-    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) {
-        self.inner.on_dict_ref(pos, dict_idx);
+    fn on_dict_ref(&mut self, pos: usize, dict_idx: usize) -> Result<(), ParseError> {
+        self.inner.on_dict_ref(pos, dict_idx)
     }
     fn on_string_start(&mut self, sov: usize, length: usize) {
         self.inner.on_string_start(sov, length);
@@ -290,6 +305,95 @@ fn push_varint(out: &mut Vec<u8>, mut v: u64) {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn incremental_random_partitions(
+        records in prop::collection::vec(arb_au_value(), 1..8),
+        sizes in prop::collection::vec(1usize..97, 1..32),
+    ) {
+        use au::streaming::{DecodeStatus, RecordKind, StreamDecoder};
+        let bytes = encode_records(&records);
+        let mut decoder = StreamDecoder::new(bytes.len().max(1)).unwrap();
+        let mut handler = StringCollectingJsonHandler::new();
+        let mut values = Vec::new();
+        let mut offset = 0;
+        for size in sizes.into_iter().cycle() {
+            let end = (offset + size).min(bytes.len());
+            prop_assert_eq!(decoder.feed(&bytes[offset..end]).unwrap(), end - offset);
+            while let DecodeStatus::Record(kind) = decoder.next_record(&mut handler).unwrap() {
+                if kind == RecordKind::Value { values.push(handler.take_result().unwrap()); }
+            }
+            offset = end;
+            if offset == bytes.len() { break; }
+        }
+        decoder.finish().unwrap();
+        prop_assert_eq!(values, records.iter().map(expected).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn mixed_bounded_refills(
+        records in prop::collection::vec(arb_au_value(), 2..8),
+        slack in prop_oneof![Just(0usize), 1usize..65],
+        steps in prop::collection::vec((0u8..3, 1usize..97, prop::option::of(any::<bool>())), 1..32),
+    ) {
+        use au::streaming::{DecodeStatus, RecordKind, StreamDecoder};
+
+        let bytes = encode_records(&records);
+        let limit = largest_record(&bytes) + slack;
+        let mut decoder = StreamDecoder::new(limit).unwrap();
+        let mut handler = StringCollectingJsonHandler::new();
+        let mut values = Vec::new();
+        let mut committed = 0;
+
+        let check = |d: &StreamDecoder, total| {
+            assert_eq!(d.position() + d.pending(), total);
+            assert!(d.pending() <= limit);
+            assert!(d.peak_capacity() <= limit);
+        };
+
+        for (method, size, discard) in steps.into_iter().cycle() {
+            // Pair each discarded write with a real refill so every cycle progresses.
+            if let Some(commit_zero) = discard {
+                let mut refill = decoder.prepare_read(size).unwrap();
+                refill.buffer().fill(0xff);
+                if commit_zero {
+                    refill.commit(0).unwrap();
+                }
+                check(&decoder, committed);
+            }
+
+            let mut chunk = &bytes[committed..(committed + size).min(bytes.len())];
+            let accepted = match method {
+                0 => decoder.feed(chunk).unwrap(),
+                1 => decoder.read_from(&mut chunk, size * 2).unwrap(),
+                _ => {
+                    let mut refill = decoder.prepare_read(size * 2).unwrap();
+                    let n = chunk.len().min(refill.buffer().len());
+                    refill.buffer()[..n].copy_from_slice(&chunk[..n]);
+                    refill.commit(n).unwrap();
+                    n
+                }
+            };
+            prop_assert!(accepted > 0);
+            committed += accepted;
+            check(&decoder, committed);
+
+            while let DecodeStatus::Record(kind) = decoder.next_record(&mut handler).unwrap() {
+                check(&decoder, committed);
+                if kind == RecordKind::Value {
+                    values.push(handler.take_result().unwrap());
+                }
+            }
+            check(&decoder, committed);
+            if committed == bytes.len() {
+                break;
+            }
+        }
+
+        decoder.finish().unwrap();
+        prop_assert_eq!(decoder.position(), bytes.len());
+        prop_assert_eq!(values, records.iter().map(expected).collect::<Vec<_>>());
+    }
 
     /// Any single value survives an encode -> decode round trip.
     #[test]

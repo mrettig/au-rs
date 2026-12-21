@@ -17,6 +17,9 @@ use au::writer::AuWriter;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
+mod streaming;
+mod strings;
+
 /// A representative record: a mixed object with repeated keys (so interning and
 /// dictionary backrefs come into play) plus a small nested array.
 fn write_sample_record(w: &mut AuWriter, i: u64) {
@@ -296,6 +299,8 @@ criterion_group!(
     bench_encode_high_cardinality,
     bench_encode_long_keys,
     bench_decode,
+    streaming::bench_streaming,
+    strings::bench_strings,
     bench_varint,
     bench_string_intern
 );
